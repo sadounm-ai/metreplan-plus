@@ -21,6 +21,17 @@ dont deux erreurs volontaires pour illustrer l’analyse de cohérence). Le bout
 Production : `npm run build` puis `npm start` (l’interface est servie par l’API sur le port 3001).
 Les données sont stockées dans `data/` (base `metreplan.sqlite` et fichiers importés) ; modifiable avec `METREPLAN_DATA`.
 
+## Installeur Windows
+
+`MetrePlanPlus-Setup-<version>.exe` installe toute l’application, **sans droits administrateur et sans rien d’autre à installer** :
+Node.js portable, serveur local et interface sont inclus. Il crée les raccourcis Bureau et menu Démarrer (« MétréPlan+ », « Arrêter MétréPlan+ »,
+« Dossier des projets », « Désinstaller ») et une entrée dans « Applications installées ». Le raccourci démarre le serveur en arrière-plan
+et ouvre l’application dans le navigateur (http://localhost:3001). Les projets sont stockés dans `%LOCALAPPDATA%\MetrePlanPlus` et sont
+conservés lors des mises à jour et de la désinstallation.
+
+Construction : `./installeur/construire.sh` (Linux ou WSL, avec Node.js 22 et `nsis`), ou l’action GitHub « Installeur Windows »
+(lancement manuel ou étiquette `v*`), qui publie l’exécutable en artefact.
+
 ## Fonctions
 
 | Domaine | Contenu |
