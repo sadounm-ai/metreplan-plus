@@ -4,8 +4,8 @@
 import ExcelJS from 'exceljs';
 import { analyseCoherence, ISSUE_LABELS } from './coherence';
 import { buildDashboard } from './dashboard';
-import { articleTotals, computeMeasure, effectiveParams } from './quantities';
-import { TOOL_LABELS, type ProjectState } from './types';
+import { articleTotals, computeMeasure, effectiveParams, ratioUnit } from './quantities';
+import { MODE_LABELS, MODE_UNITS, TOOL_LABELS, type ProjectState } from './types';
 import { displayUnit } from './units';
 
 type Data = Omit<ProjectState, 'documents'>;
@@ -123,8 +123,8 @@ export async function exportXlsx(d: Data): Promise<ArrayBuffer> {
 
   // 2. Détail des mesures -------------------------------------------------------
   const wm = wb.addWorksheet('Détail des mesures', { views: [{ state: 'frozen', ySplit: 4 }] });
-  const cols = ['Lot', 'N° article', 'Désignation', 'U', 'Plan', 'Niveau', 'Calque', 'Outil', 'Libellé', 'Pièce', 'Longueur (m)', 'Surface (m²)', 'Nombre', 'Hauteur', 'Épaisseur', 'Coef.', 'Chute %', 'Qté / objet', 'Quantité retenue', 'Statut', 'Calcul', 'Saisie le'];
-  wm.columns = [6, 14, 40, 6, 24, 10, 14, 14, 22, 14, 12, 12, 9, 9, 9, 7, 8, 10, 14, 12, 50, 18].map((width) => ({ width }));
+  const cols = ['Lot', 'N° article', 'Désignation', 'U', 'Plan', 'Niveau', 'Calque', 'Outil', 'Mode', 'Objet', 'Libellé', 'Pièce', 'Longueur (m)', 'Surface (m²)', 'Nombre', 'Hauteur', 'Épaisseur', 'Long. / objet', 'Coef.', 'Chute %', 'Ratio armatures', 'Qté du mode', 'Quantité retenue', 'Statut', 'Calcul', 'Saisie le'];
+  wm.columns = [6, 14, 40, 6, 24, 10, 14, 14, 12, 22, 22, 14, 12, 12, 9, 9, 9, 10, 7, 8, 12, 12, 14, 12, 50, 18].map((width) => ({ width }));
   head(wm, d, 'Détail des mesures par article', cols.length);
   headerRow(wm, 4, cols);
   r = 5;
@@ -145,6 +145,8 @@ export async function exportXlsx(d: Data): Promise<ArrayBuffer> {
       p?.level ?? '',
       layers.get(m.layerId)?.name ?? '',
       `${m.tool} ${TOOL_LABELS[m.tool]}`,
+      `${MODE_LABELS[res.mode]} (${MODE_UNITS[res.mode]})`,
+      m.objectName ?? '',
       m.label,
       m.room ?? '',
       res.longueur ?? null,
@@ -152,16 +154,18 @@ export async function exportXlsx(d: Data): Promise<ArrayBuffer> {
       res.nombre ?? null,
       num(e.hauteur),
       num(e.epaisseur),
+      num(e.longueur),
       e.coef,
       e.chute,
-      num(e.parUnite),
+      Number.isFinite(e.ratio) ? `${e.ratio} ${ratioUnit(res.mode)}` : '',
+      res.base ?? null,
       res.status === 'ok' ? res.value : null,
-      res.status === 'ok' ? 'OK' : res.status === 'non-calibre' ? 'Sans échelle' : 'Incohérent',
+      res.status === 'ok' ? 'OK' : res.status === 'non-calibre' ? 'Sans échelle' : res.status === 'incomplet' ? 'Extension manquante' : 'Incohérent',
       res.status === 'ok' ? res.formula : res.message ?? '',
       new Date(m.createdAt).toLocaleString('fr-FR'),
     ];
-    for (const c of [11, 12, 14, 15, 18, 19]) row.getCell(c).numFmt = '#,##0.000';
-    if (res.status !== 'ok') row.getCell(20).font = { color: { argb: 'FFC92A2A' }, bold: true };
+    for (const c of [13, 14, 16, 17, 18, 22, 23]) row.getCell(c).numFmt = '#,##0.000';
+    if (res.status !== 'ok') row.getCell(24).font = { color: { argb: 'FFC92A2A' }, bold: true };
   }
   wm.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(4, r - 1), column: cols.length } };
 

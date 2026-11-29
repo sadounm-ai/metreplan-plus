@@ -300,6 +300,7 @@ const DPGF: { code: string; name: string; lines: LineDef[] }[] = [
       ['01-3-6', 'SYSTÈME PORTEUR EN SUPERSTRUCTURE', ''],
       ['01-3-6-1 4', 'Murs de façades en blocs béton à bancher', 'm²', 115, { defaults: { hauteur: 2.7 } }],
       ['01-3-6-2 1', 'Voiles porteurs en béton armé de 18 cm', 'm²', 135, { defaults: { hauteur: 2.7 } }],
+      ['01-3-6-2 2', 'Armatures des voiles porteurs (ratio 40 kg/m³)', 'kg', 2.1],
       ['01-3-6-5 1', 'Planchers d’étages entre points d’appuis 20 cm', 'm²', 92],
       ['01-3-6-5 2', 'Rives de trémies de planchers', 'ml', 38],
       ['01-3-6-10 1', 'Seuils de portes en béton de gravillon', 'ml', 65],
@@ -389,7 +390,7 @@ export function buildDemoState(planDocId: string, cctp: CctpArticle[]): Editable
     code: string,
     tool: Measure['tool'],
     points: Pt[],
-    opts: { holes?: Pt[][]; params?: MeasureParams; label?: string; layer?: number; tags?: SurfaceTag[]; room?: string } = {},
+    opts: { holes?: Pt[][]; params?: MeasureParams; label?: string; layer?: number; tags?: SurfaceTag[]; room?: string; mode?: Measure['mode'] } = {},
   ) => {
     measures.push({
       id: uid('mes'),
@@ -397,6 +398,7 @@ export function buildDemoState(planDocId: string, cctp: CctpArticle[]): Editable
       layerId: layers[opts.layer ?? 0].id,
       articleId: codeToId.get(code)!,
       tool,
+      mode: opts.mode,
       points,
       holes: opts.holes ?? [],
       params: opts.params ?? {},
@@ -412,13 +414,16 @@ export function buildDemoState(planDocId: string, cctp: CctpArticle[]): Editable
   add(0, '01-3-3-2 2.b', 'E3', [vp(11.41, 0.35), vp(11.41, 10.65)], { label: 'SF refend est' });
   add(0, '01-3-3-2 1', 'E4', MASSIFS.map(([x, y]) => vp(x, y)), { label: 'Massifs M1' });
   add(0, '01-3-2-2 1', 'E4', MASSIFS.map(([x, y]) => vp(x, y)), { label: 'Fouilles des massifs' });
-  // Erreur volontaire : imperméabilisation (m²) mesurée en longueur sans hauteur
+  // Erreur volontaire : imperméabilisation (m²) mesurée en mode surface sans hauteur
   add(0, '01-3-5-1 1', 'E1', rectPts([0, 0, 20, 11]), { label: 'Périphérie soubassements' });
   // RDC
   add(1, '01-3-5-4 4', 'E2', rectPts([0.2, 0.2, 19.8, 10.8]), { holes: [rectPts(LIFT)], label: 'Dallage RDC (trémie ascenseur déduite)', room: 'Emprise RDC', tags: ['SHO'] });
   add(1, '01-3-6-1 4', 'E1', rectPts([0, 0, 20, 11]), { label: 'Façades RDC' });
   add(1, '01-3-6-2 1', 'E3', [vp(8.59, 0.2), vp(8.59, 10.8)], { label: 'Refend ouest', params: { hauteur: 2.7 } });
   add(1, '01-3-6-2 1', 'E3', [vp(11.41, 0.2), vp(11.41, 10.8)], { label: 'Refend est' });
+  // Armatures : même tracé en mode volume (h 2,70 × ép. 0,18) × ratio 40 kg/m³
+  for (const x of [8.59, 11.41])
+    add(1, '01-3-6-2 2', 'E3', [vp(x, 0.2), vp(x, 10.8)], { label: `Armatures refend ${x < 10 ? 'ouest' : 'est'}`, mode: 'volume', params: { hauteur: 2.7, epaisseur: 0.18, ratio: 40 } });
   // Erreur volontaire : rive de trémie (ml) mesurée avec l'outil Surface
   add(1, '01-3-6-5 2', 'E2', rectPts(STAIR), { label: 'Trémie escalier' });
   // Pièces des deux logements : surfaces habitables et de plancher (tableau de bord)

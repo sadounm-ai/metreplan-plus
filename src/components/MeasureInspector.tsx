@@ -1,40 +1,29 @@
 // Propriétés de la mesure sélectionnée : article, calque, paramètres
 // d'extension, classement surfacique, origine et formule de calcul.
 
-import { computeMeasure, effectiveParams } from '../../shared/quantities';
-import { TOOL_LABELS, type MeasureParams, type SurfaceTag } from '../../shared/types';
-import { displayUnit, unitDimension } from '../../shared/units';
+import { computeMeasure, isMassUnit, MODE_PARAMS, PARAM_LABELS, ratioUnit, TOOL_MODES } from '../../shared/quantities';
+import { MODE_LABELS, MODE_UNITS, TOOL_LABELS, type MeasureMode, type MeasureParams, type SurfaceTag } from '../../shared/types';
+import { displayUnit } from '../../shared/units';
 import { fmt, parseNum } from '../format';
 import { useApp } from '../store';
+import { modeFormula, num3 } from './ExtensionBar';
 import { Icon } from './Icons';
-
-const PARAMS: { key: keyof MeasureParams; label: string; unit: string }[] = [
-  { key: 'hauteur', label: 'Hauteur', unit: 'm' },
-  { key: 'epaisseur', label: 'Épaisseur', unit: 'm' },
-  { key: 'parUnite', label: 'Qté / objet', unit: '' },
-  { key: 'coef', label: 'Coefficient', unit: '×' },
-  { key: 'chute', label: 'Chute', unit: '%' },
-];
 
 export function MeasureInspector() {
   const data = useApp((s) => s.data)!;
   const id = useApp((s) => s.selectedMeasureId);
-  const { updateMeasure, deleteMeasure, setUi, selectArticle } = useApp.getState();
+  const { updateMeasure, deleteMeasure, setUi, selectArticle, duplicateMeasure } = useApp.getState();
   const m = data.measures.find((x) => x.id === id);
   if (!m) return null;
   const line = data.lines.find((l) => l.id === m.articleId);
   const page = data.pages.find((p) => p.id === m.pageId);
   const layer = data.layers.find((l) => l.id === m.layerId);
   const r = computeMeasure(m, line, page);
-  const eff = effectiveParams(m, line);
-  const dim = unitDimension(line?.unit);
-  const relevant = (k: keyof MeasureParams) => {
-    if (k === 'coef' || k === 'chute') return true;
-    if (m.tool === 'E4') return k === 'parUnite';
-    if (k === 'parUnite') return false;
-    if (m.tool === 'E2') return k === 'epaisseur';
-    return true;
-  };
+  const mode = r.mode;
+  const fields: (keyof MeasureParams)[] = [...MODE_PARAMS[m.tool][mode], 'ratio', 'coef', 'chute'];
+  if (m.params.parUnite != null) fields.push('parUnite');
+  const unitOf = (k: keyof MeasureParams) =>
+    k === 'ratio' ? ratioUnit(mode) : k === 'coef' ? '×' : k === 'chute' ? '%' : k === 'parUnite' ? `${MODE_UNITS[mode]}/u` : 'm';
   const setParam = (k: keyof MeasureParams, v: string) => {
     const n = parseNum(v);
     const params = { ...m.params };
@@ -93,20 +82,33 @@ export function MeasureInspector() {
             </select>
           </label>
         </div>
+        <div className="field">
+          <span>
+            Mode de mesure <span className="muted">({modeFormula(m.tool, mode)})</span>
+          </span>
+          <div className="seg" role="group" aria-label="Mode de mesure de la mesure sélectionnée">
+            {TOOL_MODES[m.tool].map((md: MeasureMode) => (
+              <button key={md} className={md === mode ? 'on' : ''} onClick={() => updateMeasure(m.id, { mode: md })}>
+                {MODE_LABELS[md]} <small>{MODE_UNITS[md]}</small>
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="params">
-          {PARAMS.filter((p) => relevant(p.key)).map((p) => {
-            const own = m.params[p.key];
-            const def = line?.defaults?.[p.key];
+          {fields.map((k) => {
+            const own = m.params[k];
+            const def = line?.defaults?.[k];
+            const req = MODE_PARAMS[m.tool][mode].includes(k) || (k === 'ratio' && isMassUnit(line?.unit));
             return (
-              <label key={p.key} className="field small">
+              <label key={k} className={`field small${req ? ' req' : ''}`}>
                 <span>
-                  {p.label} {p.key === 'parUnite' ? `(${displayUnit(line?.unit)}/u)` : p.unit && `(${p.unit})`}
+                  {k === 'ratio' ? 'Ratio armatures' : PARAM_LABELS[k]} ({unitOf(k)})
                 </span>
                 <input
-                  key={`${m.id}-${p.key}-${own}`}
-                  defaultValue={own != null ? fmt(own, 3).replace(/,?0+$/, '') : ''}
-                  placeholder={def != null ? `${fmt(def, 3).replace(/,?0+$/, '')} (article)` : p.key === 'coef' ? '1' : p.key === 'chute' ? '0' : '—'}
-                  onBlur={(e) => setParam(p.key, e.target.value)}
+                  key={`${m.id}-${k}-${own}`}
+                  defaultValue={num3(own)}
+                  placeholder={def != null ? `${num3(def)} (article)` : k === 'coef' ? '1' : k === 'chute' ? '0' : req ? 'à saisir' : '—'}
+                  onBlur={(e) => setParam(k, e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
                 />
               </label>
@@ -128,17 +130,28 @@ export function MeasureInspector() {
         )}
         <div className={`result ${r.status}`}>
           <div className="result-value">
-            {r.status === 'ok' ? `${fmt(r.value)} ${displayUnit(line?.unit)}` : r.status === 'non-calibre' ? 'Échelle manquante' : 'Unité incohérente'}
+            {r.status === 'ok'
+              ? `${fmt(r.value)} ${displayUnit(line?.unit) || MODE_UNITS[mode]}`
+              : r.status === 'non-calibre'
+                ? 'Échelle manquante'
+                : r.status === 'incomplet'
+                  ? 'Extension à compléter'
+                  : 'Unité incohérente'}
           </div>
           <div className="result-formula">{r.status === 'ok' ? r.formula : r.message}</div>
           <div className="result-geo muted small">
             {r.longueur != null && `${m.tool === 'E2' ? 'Périmètre' : 'Longueur'} ${fmt(r.longueur)} m`}
             {r.surface != null && ` · Surface ${fmt(r.surface)} m²`}
             {r.nombre != null && `${r.nombre} objet(s)`}
-            {dim === 'volume' && Number.isFinite(eff.epaisseur) && ` · ép. ${fmt(eff.epaisseur, 3)} m`}
+            {r.base != null && ` · ${MODE_LABELS[mode]} ${fmt(r.base)} ${MODE_UNITS[mode]}`}
           </div>
         </div>
         <div className="origin muted small">
+          {m.objectName && (
+            <>
+              Objet : <b>{m.objectName}</b> ·{' '}
+            </>
+          )}
           Origine : {page?.name ?? '?'} ({page?.level || 'niveau non renseigné'}) · calque {layer?.name} · {m.tool} · {m.points.length} point(s)
           {m.holes.length ? ` · ${m.holes.length} trou(s)` : ''} · {new Date(m.createdAt).toLocaleString('fr-FR')}
         </div>
@@ -153,6 +166,24 @@ export function MeasureInspector() {
               Retirer le dernier trou
             </button>
           )}
+          <select
+            className="dup"
+            value=""
+            title="Copier la même géométrie vers un autre article (ex. béton m³, coffrage m², armatures kg)"
+            onChange={(e) => e.target.value && duplicateMeasure(m.id, e.target.value)}
+          >
+            <option value="">Dupliquer vers…</option>
+            {articles
+              .filter((a) => a.id !== m.articleId)
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.code} — {a.designation.slice(0, 50)} ({displayUnit(a.unit)})
+                </option>
+              ))}
+          </select>
+          <button className="btn" title="Enregistrer l’outil, le mode et les extensions de cette mesure comme objet de bibliothèque" onClick={() => setUi({ dialog: { type: 'objet', payload: { tool: m.tool, mode, params: m.params } } })}>
+            <Icon.enregistrer size={15} /> Objet
+          </button>
           <button className="btn danger" onClick={() => deleteMeasure(m.id)}>
             <Icon.corbeille size={15} /> Supprimer
           </button>

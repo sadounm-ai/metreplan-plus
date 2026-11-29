@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { uid } from '../shared/ids';
-import { PHASES, type DocKind, type DocumentFile, type EditableState } from '../shared/types';
+import { PHASES, TOOL_LABELS, type DocKind, type DocumentFile, type EditableState, type LibraryObject } from '../shared/types';
 import * as store from './db';
 import { seedDemo } from './seed';
 
@@ -100,6 +100,18 @@ export function createApp(db: store.DB, filesDir = FILES_DIR) {
     const d = store.getDocumentPath(db, req.params.docId);
     store.deleteDocument(db, req.params.id, req.params.docId);
     if (d) rmSync(d.path, { force: true });
+    res.json({ ok: true });
+  });
+
+  // Bibliothèque d'objets (commune à tous les projets)
+  app.get('/api/bibliotheque', (_req, res) => res.json(store.getLibrary(db)));
+  app.put('/api/bibliotheque', (req, res) => {
+    const list = req.body as LibraryObject[];
+    const valid =
+      Array.isArray(list) &&
+      list.every((o) => o && typeof o.id === 'string' && typeof o.name === 'string' && o.tool in TOOL_LABELS && typeof o.mode === 'string' && typeof o.params === 'object');
+    if (!valid) return res.status(400).json({ erreur: 'Bibliothèque invalide' });
+    store.saveLibrary(db, list);
     res.json({ ok: true });
   });
 

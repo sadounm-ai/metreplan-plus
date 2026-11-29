@@ -11,6 +11,7 @@ import {
   type DpgfLine,
   type EditableState,
   type Layer,
+  type LibraryObject,
   type Lot,
   type Measure,
   type PlanPage,
@@ -68,6 +69,10 @@ CREATE TABLE IF NOT EXISTS cctp_articles (
   lot_code TEXT NOT NULL, code TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, depth INTEGER NOT NULL,
   body TEXT NOT NULL, localisation TEXT NOT NULL, suggested_unit TEXT NOT NULL, page INTEGER NOT NULL, ord INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS library_objects (
+  id TEXT PRIMARY KEY, json TEXT NOT NULL, ord INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_measures_project ON measures(project_id);
 CREATE INDEX IF NOT EXISTS idx_lines_project ON dpgf_lines(project_id);
 `;
@@ -80,7 +85,41 @@ export function openDb(file: string): DB {
   // Migrations des bases créées par une version antérieure
   const cols = (db.prepare('PRAGMA table_info(dpgf_lines)').all() as { name: string }[]).map((c) => c.name);
   if (!cols.includes('symbol')) db.exec('ALTER TABLE dpgf_lines ADD COLUMN symbol TEXT');
+  const mcols = (db.prepare('PRAGMA table_info(measures)').all() as { name: string }[]).map((c) => c.name);
+  for (const c of ['mode', 'object_id', 'object_name']) if (!mcols.includes(c)) db.exec(`ALTER TABLE measures ADD COLUMN ${c} TEXT`);
+  // Bibliothèque d'objets : exemples proposés une seule fois, à la création de la base
+  if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'bibliotheque-initialisee'").get()) {
+    saveLibrary(db, EXAMPLE_OBJECTS);
+    db.prepare("INSERT INTO app_meta (key, value) VALUES ('bibliotheque-initialisee', '1')").run();
+  }
   return db;
+}
+
+/** Exemples de la bibliothèque (modifiables ou supprimables par l'utilisateur). */
+export const EXAMPLE_OBJECTS: LibraryObject[] = [
+  { id: 'obj-mur-ba-20', name: 'Mur BA 20 cm — h 2,70 m', category: 'Gros œuvre', tool: 'E3', mode: 'volume', params: { hauteur: 2.7, epaisseur: 0.2 }, notes: 'Tracé à l’axe du mur' },
+  { id: 'obj-mur-coffrage', name: 'Mur — coffrage 2 faces h 2,70 m', category: 'Gros œuvre', tool: 'E3', mode: 'surface', params: { hauteur: 2.7, coef: 2 } },
+  { id: 'obj-poteau-25', name: 'Poteau BA 25 × 25 — h 2,70 m', category: 'Gros œuvre', tool: 'E4', mode: 'volume', params: { longueur: 0.25, epaisseur: 0.25, hauteur: 2.7 } },
+  { id: 'obj-poutre-20-40', name: 'Poutre BA 20 × 40', category: 'Gros œuvre', tool: 'E3', mode: 'volume', params: { hauteur: 0.4, epaisseur: 0.2 } },
+  { id: 'obj-poutre-acier', name: 'Poutre BA 20 × 40 — armatures 120 kg/m³', category: 'Gros œuvre', tool: 'E3', mode: 'volume', params: { hauteur: 0.4, epaisseur: 0.2, ratio: 120 } },
+  { id: 'obj-dalle-20', name: 'Dalle BA 20 cm', category: 'Gros œuvre', tool: 'E2', mode: 'volume', params: { epaisseur: 0.2 } },
+];
+
+export function getLibrary(db: DB): LibraryObject[] {
+  return (db.prepare('SELECT json FROM library_objects ORDER BY ord').all() as Row[]).map((r) => j<LibraryObject | null>(r.json, null)).filter((o): o is LibraryObject => !!o);
+}
+
+export function saveLibrary(db: DB, objects: LibraryObject[]) {
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM library_objects').run();
+    const ins = db.prepare('INSERT INTO library_objects (id, json, ord) VALUES (?, ?, ?)');
+    objects.forEach((o, i) => ins.run(o.id, JSON.stringify(o), i));
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 }
 
 type Row = Record<string, unknown>;
@@ -220,6 +259,9 @@ export function getProjectState(db: DB, id: string): ProjectState | null {
         layerId: r.layer_id as string,
         articleId: r.article_id as string,
         tool: r.tool as Measure['tool'],
+        mode: (r.mode as Measure['mode'] | null) ?? undefined,
+        objectId: (r.object_id as string | null) ?? undefined,
+        objectName: (r.object_name as string | null) ?? undefined,
         points: j(r.points_json, []),
         holes: j(r.holes_json, []),
         params: j(r.params_json, {}),
@@ -297,7 +339,7 @@ export function saveProjectState(db: DB, id: string, s: EditableState) {
     const insLayer = db.prepare('INSERT INTO layers (id, project_id, name, visible, locked, color, ord) VALUES (?, ?, ?, ?, ?, ?, ?)');
     for (const l of s.layers) insLayer.run(l.id, id, l.name, l.visible ? 1 : 0, l.locked ? 1 : 0, l.color, l.order);
     const insM = db.prepare(
-      'INSERT INTO measures (id, project_id, page_id, layer_id, article_id, tool, points_json, holes_json, params_json, label, surface_tags, room, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO measures (id, project_id, page_id, layer_id, article_id, tool, points_json, holes_json, params_json, label, surface_tags, room, created_at, mode, object_id, object_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
     for (const m of s.measures)
       insM.run(
@@ -314,6 +356,9 @@ export function saveProjectState(db: DB, id: string, s: EditableState) {
         m.surfaceTags ? JSON.stringify(m.surfaceTags) : null,
         m.room ?? null,
         m.createdAt,
+        m.mode ?? null,
+        m.objectId ?? null,
+        m.objectName ?? null,
       );
     const insCl = db.prepare('INSERT INTO cctp_lots (project_id, code, name) VALUES (?, ?, ?)');
     for (const l of s.cctpLots) insCl.run(id, l.code, l.name);

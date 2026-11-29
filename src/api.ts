@@ -1,4 +1,4 @@
-import type { DocKind, DocumentFile, EditableState, Phase, ProjectState, ProjectSummary } from '../shared/types';
+import type { DocKind, DocumentFile, EditableState, LibraryObject, Phase, ProjectState, ProjectSummary } from '../shared/types';
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
@@ -35,5 +35,7 @@ export const api = {
     return req<DocumentFile>(`/api/projets/${projectId}/documents`, { method: 'POST', body: fd });
   },
   deleteDocument: (projectId: string, docId: string) => req<{ ok: boolean }>(`/api/projets/${projectId}/documents/${docId}`, { method: 'DELETE' }),
+  getLibrary: () => req<LibraryObject[]>('/api/bibliotheque'),
+  saveLibrary: (list: LibraryObject[]) => req<{ ok: boolean }>('/api/bibliotheque', json('PUT', list)),
   documentUrl: (docId: string) => `/api/documents/${docId}/fichier`,
 };

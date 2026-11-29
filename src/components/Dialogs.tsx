@@ -14,6 +14,7 @@ import { fmt, parseNum } from '../format';
 import { detectScaleRatio, metersPerPointForRatio, openLocalPdf, pageText, registerLocalDocument } from '../pdf';
 import { useApp } from '../store';
 import { DashboardDialog } from './Dashboard';
+import { LibraryDialog, ObjectDialog } from './Library';
 import { ExportDialog } from './Exports';
 import { LegendSwatch } from './PlanView';
 
@@ -60,6 +61,10 @@ export function Dialogs() {
       return <HelpDialog />;
     case 'tableau-de-bord':
       return <DashboardDialog />;
+    case 'bibliotheque':
+      return <LibraryDialog />;
+    case 'objet':
+      return <ObjectDialog payload={dialog.payload as Parameters<typeof ObjectDialog>[0]['payload']} />;
     case 'export':
       return <ExportDialog kind={dialog.payload as 'xlsx' | 'pdf'} />;
     default:
@@ -468,7 +473,8 @@ const UNITS = ['m', 'm2', 'm3', 'u', 'ens', 'kg', 't', 'h'];
 const DEF_PARAMS: { key: keyof MeasureParams; label: string }[] = [
   { key: 'hauteur', label: 'Hauteur (m)' },
   { key: 'epaisseur', label: 'Épaisseur (m)' },
-  { key: 'parUnite', label: 'Qté par objet (E4)' },
+  { key: 'longueur', label: 'Longueur / objet E4 (m)' },
+  { key: 'ratio', label: 'Ratio armatures (kg/u. mesurée)' },
   { key: 'coef', label: 'Coefficient' },
   { key: 'chute', label: 'Chute (%)' },
 ];
@@ -601,7 +607,10 @@ function ArticleDialog({ id }: { id: string }) {
                 </label>
               ))}
             </div>
-            <p className="muted small">Ces valeurs s’appliquent à toutes les mesures de l’article qui ne les redéfinissent pas.</p>
+            <p className="muted small">
+              Ces valeurs complètent les mesures de l’article qui ne les redéfinissent pas. Le mode de mesure (longueur, surface, volume, nombre) reste choisi à chaque
+              mesure. Le ratio d’armatures s’applique aux articles en kg ou en t, dans l’unité du mode de mesure (kg/m³, kg/m², kg/ml).
+            </p>
           </fieldset>
           <p className="muted small">{count} mesure(s) rattachée(s).</p>
         </>
@@ -714,6 +723,7 @@ function SettingsDialog() {
 const ORDER: IssueKind[] = [
   'cctp-absent-dpgf',
   'unite-incoherente',
+  'mesure-incomplete',
   'page-non-calibree',
   'ecart-quantite',
   'cctp-numerotation',
@@ -732,7 +742,7 @@ function CoherenceDialog() {
   const data = useApp((s) => s.data)!;
   const issues = useIssues();
   const { setUi, selectArticle, setSettings } = useApp.getState();
-  const [open, setOpen] = useState<Record<string, boolean>>({ 'cctp-absent-dpgf': true, 'unite-incoherente': true, 'ecart-quantite': true, 'page-non-calibree': true });
+  const [open, setOpen] = useState<Record<string, boolean>>({ 'cctp-absent-dpgf': true, 'unite-incoherente': true, 'mesure-incomplete': true, 'ecart-quantite': true, 'page-non-calibree': true });
   const groups = ORDER.map((k) => ({ k, items: issues.filter((i) => i.kind === k) })).filter((g) => g.items.length);
   const go = (i: Issue) => {
     if (i.lineId) {
@@ -785,8 +795,54 @@ function HelpDialog() {
     <Modal title="Aide — raccourcis et principes" onClose={close} footer={<button className="btn" onClick={close}>Fermer</button>}>
       <h4>Principe</h4>
       <p>
-        Le métré est piloté par la DPGF : sélectionnez un article dans le panneau de droite, puis mesurez sur le plan. L’unité de l’article détermine le calcul
-        (ml, m², m³, u) et les paramètres d’extension (hauteur, épaisseur, quantité par objet).
+        Sélectionnez un article dans la DPGF, puis choisissez librement l’outil (E1 Périmètre, E2 Surface, E3 Longueur, E4 Comptage) et le mode de mesure dans
+        la barre des extensions. L’article ne choisit pas l’outil : c’est vous qui appliquez le mode adéquat.
+      </p>
+      <table className="simple">
+        <thead>
+          <tr>
+            <th>Mode</th>
+            <th>E1 / E3</th>
+            <th>E2</th>
+            <th>E4</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Longueur (ml)</td>
+            <td>périmètre / longueur</td>
+            <td>—</td>
+            <td>nombre × longueur</td>
+          </tr>
+          <tr>
+            <td>Surface (m²)</td>
+            <td>× hauteur</td>
+            <td>surface (trous déduits)</td>
+            <td>nombre × longueur × hauteur</td>
+          </tr>
+          <tr>
+            <td>Volume (m³)</td>
+            <td>× hauteur × épaisseur</td>
+            <td>× épaisseur</td>
+            <td>nombre × longueur × hauteur × épaisseur</td>
+          </tr>
+          <tr>
+            <td>Nombre (u)</td>
+            <td>—</td>
+            <td>—</td>
+            <td>nombre d’objets</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        La quantité est retenue si l’unité du mode est celle de l’article. Pour un article en <b>kg</b> ou en <b>t</b> (armatures), saisissez un{' '}
+        <b>ratio d’armatures</b> : il est exprimé dans l’unité du mode (kg/m³, kg/m² ou kg/ml). « Dupliquer vers… » (inspecteur) reprend la même géométrie pour un
+        autre article : béton en m³, coffrage en m², armatures en kg.
+      </p>
+      <p>
+        La <b>bibliothèque d’objets</b> (mur, poteau, poutre…) mémorise outil, mode et extensions ; elle est commune à tous vos projets. Les fenêtres DPGF et
+        plans / calques peuvent être <b>figées</b>, <b>libérées</b> (flottantes), <b>détachées</b> dans une fenêtre séparée pour un second écran, ou{' '}
+        <b>masquées</b> (boutons de leur en-tête ou menu Affichage).
       </p>
       <h4>Raccourcis</h4>
       <table className="simple">

@@ -374,7 +374,7 @@ kbd {
   flex-direction: column;
   min-height: 0;
 }
-.left .panel:first-child {
+.left .panel:not(:last-child) {
   flex: 1;
 }
 .panel-head {
@@ -1405,4 +1405,207 @@ body.resizing * {
   border-color: var(--accent);
   background: var(--accent-2);
   font-weight: 600;
+}
+
+/* --- Barre des extensions (mode de mesure, hauteur, épaisseur, ratio) --- */
+.extbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 4px 10px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  flex: none;
+}
+.ext-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ext-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--line);
+}
+.ext-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.ext-field > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.ext-field small,
+.seg small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.ext-field input {
+  width: 62px;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+}
+.ext-field.req input {
+  border-color: #8fb8d6;
+  background: #f2f8fc;
+}
+.ext-field.opt input {
+  opacity: 0.75;
+}
+.ext-obj select {
+  max-width: 260px;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+}
+.ext-obj {
+  color: #4b5563;
+}
+.ext-warn {
+  color: var(--err);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ext-info {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+  background: #fff;
+}
+.seg button {
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: none;
+  padding: 3px 9px;
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.seg button:last-child {
+  border-right: 0;
+}
+.seg button.on {
+  background: var(--accent);
+  color: #fff;
+}
+.seg button.on small {
+  color: #dbeaf5;
+}
+.field.req input {
+  border-color: #8fb8d6;
+  background: #f2f8fc;
+}
+.insp-actions select.dup {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  max-width: 170px;
+  background: #fff;
+}
+
+/* --- Fenêtres figées, libérées, détachées, masquées --- */
+.left {
+  min-width: 0;
+  overflow: hidden;
+}
+.left.closed {
+  border-right: none;
+}
+.win-btns {
+  display: inline-flex;
+  gap: 1px;
+}
+.win-btns .icon {
+  border: 0;
+  background: none;
+  padding: 2px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.win-btns .icon:hover {
+  background: var(--line);
+}
+.float-win {
+  position: fixed;
+  z-index: 60;
+  background: var(--panel);
+  border: 1px solid #b9c2cc;
+  border-radius: 8px;
+  box-shadow: 0 12px 34px rgba(16, 40, 61, 0.28);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.float-title {
+  cursor: move;
+  flex: none;
+  user-select: none;
+}
+.float-title .panel-head {
+  border-top: 0;
+  background: #e8eef4;
+}
+.float-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.win-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  overflow: hidden;
+}
+.float-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, #9aa6b2 50%, #9aa6b2 60%, transparent 60%, transparent 70%, #9aa6b2 70%, #9aa6b2 80%, transparent 80%);
+}
+body.dragging,
+body.dragging * {
+  user-select: none;
+}
+body.popout {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+}
+#popout-root {
+  height: 100%;
+}
+.popout-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+}
+.popout-head {
+  flex: none;
+}
+.lib-table td {
+  vertical-align: top;
+}
+.lib-table tr.on td {
+  background: var(--accent-2);
+}
+.nowrap {
+  white-space: nowrap;
 }

@@ -330,7 +330,7 @@ export async function exportPdf(d: Data, o: PdfExportOptions): Promise<Uint8Arra
       }
       // Étiquette de quantité
       const u = displayUnit(l?.unit);
-      const label = r.status === 'ok' ? `${num(r.value)} ${u}` : r.status === 'non-calibre' ? 'échelle ?' : 'unité ?';
+      const label = r.status === 'ok' ? `${num(r.value)} ${u}` : r.status === 'non-calibre' ? 'échelle ?' : r.status === 'incomplet' ? 'extension ?' : 'unité ?';
       let at: Pt | null = null;
       if (m.tool === 'E4' && m.points[0]) at = [m.points[0][0] + fs * 0.8, m.points[0][1] - fs * 0.6];
       else if (m.tool === 'E2' && polygonArea(m.points) > 0) at = centroid(m.points);

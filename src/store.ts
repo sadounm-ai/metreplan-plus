@@ -3,15 +3,18 @@
 
 import { create } from 'zustand';
 import { colorFor, uid } from '../shared/ids';
-import { recommendedTool } from '../shared/quantities';
+import { defaultMode, isMassUnit, MODE_PARAMS, measureMode, TOOL_MODES } from '../shared/quantities';
 import type {
   CctpArticle,
   CctpLot,
   DpgfLine,
   EditableState,
   Layer,
+  LibraryObject,
   Lot,
   Measure,
+  MeasureMode,
+  MeasureParams,
   PlanPage,
   ProjectSettings,
   ProjectState,
@@ -23,6 +26,17 @@ export type Tool = 'select' | 'pan' | 'scale' | ToolId;
 
 type Data = Omit<ProjectState, 'documents'>;
 type Snapshot = Pick<Data, 'pages' | 'lots' | 'lines' | 'layers' | 'measures' | 'cctp' | 'cctpLots' | 'settings' | 'project'>;
+
+/** Disposition d'une fenêtre : figée dans l'interface, libérée (flottante),
+ *  détachée dans une fenêtre séparée (autre écran) ou masquée. */
+export type PanelMode = 'fige' | 'libre' | 'fenetre' | 'masque';
+export type PanelId = 'dpgf' | 'plans';
+export const PANEL_MODE_LABELS: Record<PanelMode, string> = {
+  fige: 'Figée dans l’interface',
+  libre: 'Libérée (fenêtre flottante)',
+  fenetre: 'Fenêtre séparée (autre écran)',
+  masque: 'Masquée',
+};
 
 export interface Toast {
   id: number;
@@ -46,6 +60,12 @@ interface UiState {
   /** Demande de recadrage du plan (incrémentée) */
   fitRequest: number;
   zoomRequest: { factor: number; n: number };
+  /** Mode de mesure retenu pour chaque outil (choix de l'utilisateur) */
+  drawModes: Record<ToolId, MeasureMode>;
+  /** Extensions appliquées aux prochaines mesures */
+  drawParams: MeasureParams;
+  /** Objet de bibliothèque en cours d'utilisation */
+  activeObjectId: string | null;
 }
 
 interface AppState extends UiState {
@@ -56,6 +76,8 @@ interface AppState extends UiState {
   saving: 'idle' | 'pending' | 'saving' | 'error';
   savedAt: string | null;
   toasts: Toast[];
+  library: LibraryObject[];
+  panels: Record<PanelId, PanelMode>;
 
   open(id: string): Promise<void>;
   close(): void;
@@ -85,7 +107,39 @@ interface AppState extends UiState {
   replaceDpgf(lots: Lot[], lines: DpgfLine[], mode: 'remplacer' | 'ajouter'): { relinked: number; orphans: number };
   setCctp(lots: CctpLot[], articles: CctpArticle[]): void;
   generateDpgfFromCctp(): number;
-  selectArticle(id: string | null, opts?: { pickTool?: boolean }): void;
+  selectArticle(id: string | null): void;
+  /** Mode, extensions et objet à enregistrer sur une nouvelle mesure de l'outil */
+  newMeasureFields(tool: ToolId): Pick<Measure, 'mode' | 'params' | 'objectId' | 'objectName'>;
+  duplicateMeasure(id: string, articleId: string): void;
+  setDrawMode(tool: ToolId, mode: MeasureMode): void;
+  setDrawParam(k: keyof MeasureParams, v: number | null): void;
+  applyObject(id: string | null): void;
+  loadLibrary(): Promise<void>;
+  saveLibraryObject(o: LibraryObject): void;
+  deleteLibraryObject(id: string): void;
+  replaceLibrary(list: LibraryObject[]): void;
+  setPanel(id: PanelId, mode: PanelMode): void;
+}
+
+const PANEL_KEY = 'metreplan:fenetres';
+const loadPanels = (): Record<PanelId, PanelMode> => {
+  const def: Record<PanelId, PanelMode> = { dpgf: 'fige', plans: 'fige' };
+  try {
+    const v = JSON.parse(localStorageSafe.get(PANEL_KEY) ?? '{}') as Partial<Record<PanelId, PanelMode>>;
+    // Une fenêtre séparée ne peut pas être rouverte sans action de l'utilisateur
+    for (const k of ['dpgf', 'plans'] as PanelId[]) if (v[k] && v[k] !== 'fenetre' && v[k] in PANEL_MODE_LABELS) def[k] = v[k]!;
+  } catch {
+    /* valeur illisible */
+  }
+  return def;
+};
+
+/** Ne garde que les extensions utiles au couple outil / mode (et coef., chute, ratio). */
+export function cleanParams(tool: ToolId, mode: MeasureMode, p: MeasureParams): MeasureParams {
+  const keep = new Set<keyof MeasureParams>([...MODE_PARAMS[tool][mode], 'coef', 'chute', 'ratio']);
+  const out: MeasureParams = {};
+  for (const k of Object.keys(p) as (keyof MeasureParams)[]) if (keep.has(k) && typeof p[k] === 'number' && Number.isFinite(p[k])) out[k] = p[k];
+  return out;
 }
 
 const snapshot = (d: Data): Snapshot => ({
@@ -129,7 +183,12 @@ const initialUi: UiState = {
   dialog: null,
   fitRequest: 0,
   zoomRequest: { factor: 1, n: 0 },
+  drawModes: { E1: 'longueur', E2: 'surface', E3: 'longueur', E4: 'nombre' },
+  drawParams: {},
+  activeObjectId: null,
 };
+
+let librarySave: ReturnType<typeof setTimeout> | null = null;
 
 export const useApp = create<AppState>((set, get) => {
   const scheduleSave = () => {
@@ -171,13 +230,21 @@ export const useApp = create<AppState>((set, get) => {
     saving: 'idle',
     savedAt: null,
     toasts: [],
+    library: [],
+    panels: loadPanels(),
 
     async open(id) {
       const s = await api.getProject(id);
       const { documents, ...data } = s;
+      // Mesures antérieures au choix du mode : le mode déduit de leur article devient explicite
+      const lines = new Map(data.lines.map((l) => [l.id, l]));
+      data.measures = data.measures.map((m) => (m.mode ? m : { ...m, mode: measureMode(m, lines.get(m.articleId)) }));
+      if (!get().library.length) get().loadLibrary().catch(() => undefined);
       const firstPage = [...data.pages].sort((a, b) => a.order - b.order)[0];
       set({
         ...initialUi,
+        drawModes: get().drawModes,
+        drawParams: get().drawParams,
         data,
         documents,
         past: [],
@@ -391,14 +458,70 @@ export const useApp = create<AppState>((set, get) => {
       get().replaceDpgf(lotsOut, lines, 'remplacer');
       return lines.filter((l) => l.kind === 'article').length;
     },
-    selectArticle(id, opts) {
-      const line = id ? get().data?.lines.find((l) => l.id === id) : null;
-      const patch: Partial<UiState> = { activeArticleId: id, highlightArticleId: id };
-      if (opts?.pickTool && line) {
-        const t = recommendedTool(line.unit);
-        if (t) patch.tool = t;
+    selectArticle(id) {
+      // L'article ne choisit plus l'outil : l'utilisateur garde la main sur l'outil et le mode
+      set({ activeArticleId: id, highlightArticleId: id });
+    },
+    newMeasureFields(tool) {
+      const s = get();
+      const mode = s.drawModes[tool] ?? defaultMode(tool);
+      const obj = s.activeObjectId ? s.library.find((o) => o.id === s.activeObjectId) : undefined;
+      const fields: Pick<Measure, 'mode' | 'params' | 'objectId' | 'objectName'> = { mode, params: cleanParams(tool, mode, s.drawParams) };
+      if (obj && obj.tool === tool) {
+        fields.objectId = obj.id;
+        fields.objectName = obj.name;
       }
-      set(patch);
+      const line = s.data?.lines.find((l) => l.id === s.activeArticleId);
+      if (line && isMassUnit(line.unit) && fields.params.ratio == null && line.defaults?.ratio == null)
+        s.toast(`Article en ${line.unit} : saisissez le ratio d’armatures dans la barre des extensions`, 'erreur');
+      return fields;
+    },
+    duplicateMeasure(id, articleId) {
+      const m = get().data?.measures.find((x) => x.id === id);
+      if (!m) return;
+      const nid = uid('mes');
+      commit((d) => ({ measures: [...d.measures, { ...m, id: nid, articleId, createdAt: new Date().toISOString() }] }));
+      set({ selectedMeasureId: nid, activeArticleId: articleId, highlightArticleId: articleId });
+    },
+    setDrawMode(tool, mode) {
+      if (!TOOL_MODES[tool].includes(mode)) return;
+      set((s) => ({ drawModes: { ...s.drawModes, [tool]: mode }, activeObjectId: null }));
+    },
+    setDrawParam(k, v) {
+      set((s) => {
+        const p = { ...s.drawParams };
+        if (v == null) delete p[k];
+        else p[k] = v;
+        return { drawParams: p };
+      });
+    },
+    applyObject(id) {
+      const o = id ? get().library.find((x) => x.id === id) : undefined;
+      if (!o) return set({ activeObjectId: null });
+      set((s) => ({ activeObjectId: o.id, tool: o.tool, holeMode: false, drawModes: { ...s.drawModes, [o.tool]: o.mode }, drawParams: { ...o.params } }));
+      if (!get().activeArticleId) get().toast(`Objet « ${o.name} » prêt : sélectionnez l’article de DPGF à métrer`, 'info');
+    },
+    async loadLibrary() {
+      set({ library: await api.getLibrary() });
+    },
+    saveLibraryObject(o) {
+      const list = get().library;
+      get().replaceLibrary(list.some((x) => x.id === o.id) ? list.map((x) => (x.id === o.id ? o : x)) : [...list, o]);
+    },
+    deleteLibraryObject(id) {
+      get().replaceLibrary(get().library.filter((x) => x.id !== id));
+      if (get().activeObjectId === id) set({ activeObjectId: null });
+    },
+    replaceLibrary(list) {
+      set({ library: list });
+      if (librarySave) clearTimeout(librarySave);
+      librarySave = setTimeout(() => {
+        api.saveLibrary(get().library).catch((e) => get().toast(`Bibliothèque non enregistrée : ${(e as Error).message}`, 'erreur'));
+      }, 300);
+    },
+    setPanel(id, mode) {
+      set((s) => ({ panels: { ...s.panels, [id]: mode } }));
+      localStorageSafe.set(PANEL_KEY, JSON.stringify(get().panels));
     },
   };
 });

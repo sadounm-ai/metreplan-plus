@@ -1,15 +1,22 @@
-// Calcul des quantités : la géométrie mesurée est convertie dans l'unité de
-// l'article DPGF auquel la mesure est rattachée (c'est la DPGF qui pilote).
+// Calcul des quantités. L'utilisateur choisit librement l'outil (E1 à E4) et le
+// mode de mesure (longueur, surface, volume, nombre) avec ses extensions
+// (hauteur, épaisseur, longueur par objet). La quantité obtenue est ensuite
+// confrontée à l'unité de l'article DPGF : identique, elle est retenue ; en kg
+// ou en t, le ratio d'armatures la convertit ; sinon la mesure est signalée.
 
 import { polygonArea, polylineLength } from './geometry';
-import type { DpgfLine, Measure, MeasureParams, PlanPage, ToolId } from './types';
-import { displayUnit, unitDimension, type Dimension } from './units';
+import { MODE_LABELS, MODE_UNITS, type DpgfLine, type Measure, type MeasureMode, type MeasureParams, type PlanPage, type ToolId } from './types';
+import { displayUnit, normalizeUnit, unitDimension } from './units';
 
-export type QtyStatus = 'ok' | 'incoherent' | 'non-calibre';
+export type QtyStatus = 'ok' | 'incoherent' | 'incomplet' | 'non-calibre';
 
 export interface MeasureResult {
   value: number;
   status: QtyStatus;
+  /** Mode de mesure effectivement appliqué */
+  mode: MeasureMode;
+  /** Quantité dans l'unité du mode, avant conversion vers l'article (après coef. et chute) */
+  base?: number;
   /** Grandeurs géométriques de base, en unités réelles */
   longueur?: number;
   surface?: number;
@@ -18,16 +25,20 @@ export interface MeasureResult {
   message?: string;
 }
 
+type Num = keyof MeasureParams;
+
 export function effectiveParams(m: Pick<Measure, 'params'>, article?: Pick<DpgfLine, 'defaults'>): Required<MeasureParams> {
   const d = article?.defaults ?? {};
   const p = m.params ?? {};
-  const pick = (k: keyof MeasureParams, fallback: number) => {
+  const pick = (k: Num, fallback: number) => {
     const v = p[k] ?? d[k];
     return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
   };
   return {
     hauteur: pick('hauteur', NaN),
     epaisseur: pick('epaisseur', NaN),
+    longueur: pick('longueur', NaN),
+    ratio: pick('ratio', NaN),
     coef: pick('coef', 1),
     chute: pick('chute', 0),
     parUnite: pick('parUnite', NaN),
@@ -36,120 +47,127 @@ export function effectiveParams(m: Pick<Measure, 'params'>, article?: Pick<DpgfL
 
 const f = (n: number, d = 2) => n.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
 
-/** Outils capables de produire chaque dimension (pour l'aide et le contrôle). */
-export const TOOLS_FOR_DIMENSION: Record<Dimension, ToolId[]> = {
-  longueur: ['E1', 'E3', 'E4'],
-  surface: ['E2', 'E1', 'E3', 'E4'],
-  volume: ['E2', 'E1', 'E3', 'E4'],
-  nombre: ['E4'],
-  forfait: [],
-  autre: ['E1', 'E2', 'E3', 'E4'],
+/** Modes disponibles pour chaque outil, le premier étant le mode par défaut. */
+export const TOOL_MODES: Record<ToolId, MeasureMode[]> = {
+  E1: ['longueur', 'surface', 'volume'],
+  E2: ['surface', 'volume'],
+  E3: ['longueur', 'surface', 'volume'],
+  E4: ['nombre', 'longueur', 'surface', 'volume'],
 };
 
-/** Outil conseillé pour une unité d'article. */
-export function recommendedTool(unit: string): ToolId | null {
-  switch (unitDimension(unit)) {
-    case 'longueur':
-      return 'E3';
-    case 'surface':
-    case 'volume':
-      return 'E2';
-    case 'nombre':
-      return 'E4';
-    default:
-      return null;
-  }
+/** Extensions à renseigner pour chaque couple outil / mode. */
+export const MODE_PARAMS: Record<ToolId, Record<MeasureMode, Num[]>> = {
+  E1: { longueur: [], surface: ['hauteur'], volume: ['hauteur', 'epaisseur'], nombre: [] },
+  E3: { longueur: [], surface: ['hauteur'], volume: ['hauteur', 'epaisseur'], nombre: [] },
+  E2: { longueur: [], surface: [], volume: ['epaisseur'], nombre: [] },
+  E4: { nombre: [], longueur: ['longueur'], surface: ['longueur', 'hauteur'], volume: ['longueur', 'hauteur', 'epaisseur'] },
+};
+
+export const PARAM_LABELS: Record<Num, string> = {
+  hauteur: 'Hauteur',
+  epaisseur: 'Épaisseur',
+  longueur: 'Longueur / objet',
+  ratio: 'Ratio armatures',
+  coef: 'Coefficient',
+  chute: 'Chute',
+  parUnite: 'Qté / objet',
+};
+
+export const defaultMode = (tool: ToolId): MeasureMode => TOOL_MODES[tool][0];
+
+/** Unité du ratio d'armatures pour un mode (kg/m³, kg/m², kg/ml, kg/u). */
+export const ratioUnit = (mode: MeasureMode) => `kg/${MODE_UNITS[mode]}`;
+
+const MODE_OF_DIM: Partial<Record<string, MeasureMode>> = { longueur: 'longueur', surface: 'surface', volume: 'volume', nombre: 'nombre' };
+
+/** Mode d'une mesure : celui choisi par l'utilisateur, ou, pour les mesures
+ *  antérieures à ce choix, celui qui correspond à l'unité de leur article. */
+export function measureMode(m: Pick<Measure, 'tool' | 'mode'>, article?: Pick<DpgfLine, 'unit'>): MeasureMode {
+  const modes = TOOL_MODES[m.tool];
+  if (m.mode && modes.includes(m.mode)) return m.mode;
+  const legacy = MODE_OF_DIM[unitDimension(article?.unit)];
+  return legacy && modes.includes(legacy) ? legacy : modes[0];
 }
 
+/** L'unité de l'article attend-elle un ratio (kg, t) ? */
+export const isMassUnit = (unit: string | undefined) => ['kg', 't'].includes(normalizeUnit(unit));
+
+const fx3 = (n: number) => f(n, 3).replace(/,?0+$/, '');
+
 export function computeMeasure(
-  m: Pick<Measure, 'tool' | 'points' | 'holes' | 'params'>,
+  m: Pick<Measure, 'tool' | 'points' | 'holes' | 'params'> & { mode?: MeasureMode },
   article: Pick<DpgfLine, 'unit' | 'defaults'> | undefined,
   page: Pick<PlanPage, 'scale'> | undefined,
 ): MeasureResult {
   const unit = article?.unit ?? '';
   const dim = unitDimension(unit);
   const u = displayUnit(unit);
+  const mode = measureMode(m, article);
+  const mu = MODE_UNITS[mode];
   const p = effectiveParams(m, article);
   const mpp = page?.scale?.metersPerPoint;
-  const tail = (v: number, formula: string): MeasureResult => {
-    const k = p.coef * (1 + p.chute / 100);
-    let fx = formula;
-    if (p.coef !== 1) fx += ` × ${f(p.coef, 3)}`;
-    if (p.chute) fx += ` × (1 + ${f(p.chute, 1)} %)`;
-    return { value: v * k, status: 'ok', formula: `${fx} = ${f(v * k)} ${u}` };
-  };
-  const bad = (message: string, extra: Partial<MeasureResult> = {}): MeasureResult => ({
-    value: 0,
-    status: 'incoherent',
-    formula: '—',
-    message,
-    ...extra,
-  });
+  const geo: Partial<MeasureResult> = {};
 
+  const fail = (status: QtyStatus, message: string): MeasureResult => ({ value: 0, status, mode, formula: '—', message, ...geo });
+
+  // 1. Grandeur géométrique
+  let g: number;
+  let formula: string;
   if (m.tool === 'E4') {
-    const n = m.points.length;
-    const base = { nombre: n };
-    switch (dim) {
-      case 'nombre':
-        return { ...tail(n, `${n} u`), ...base };
-      case 'longueur':
-      case 'surface':
-      case 'volume':
-        if (!Number.isFinite(p.parUnite)) return bad(`Comptage vers ${u} : saisir la quantité par unité`, base);
-        return { ...tail(n * p.parUnite, `${n} u × ${f(p.parUnite, 3)} ${u}/u`), ...base };
-      case 'forfait':
-        return bad('Article au forfait (ens) : saisir une quantité manuelle plutôt qu’un comptage', base);
-      default:
-        return { ...tail(n * (Number.isFinite(p.parUnite) ? p.parUnite : 1), `${n} u`), ...base };
+    g = m.points.length;
+    geo.nombre = g;
+    formula = `${g} u`;
+  } else {
+    if (!mpp) return fail('non-calibre', 'Page non calibrée : définir l’échelle');
+    if (m.tool === 'E2') {
+      const s = Math.max(0, polygonArea(m.points) - m.holes.reduce((a, h) => a + polygonArea(h), 0)) * mpp * mpp;
+      geo.surface = s;
+      geo.longueur = polylineLength(m.points, true) * mpp;
+      g = s;
+      const n = m.holes.length;
+      formula = `${f(s)} m²${n ? ` (${n} trou${n > 1 ? 's' : ''} déduit${n > 1 ? 's' : ''})` : ''}`;
+    } else {
+      g = polylineLength(m.points, m.tool === 'E1') * mpp;
+      geo.longueur = g;
+      formula = `${f(g)} m`;
     }
   }
 
-  if (!mpp) return { value: 0, status: 'non-calibre', formula: '—', message: 'Page non calibrée : définir l’échelle' };
-
-  if (m.tool === 'E2') {
-    const s = Math.max(0, polygonArea(m.points) - m.holes.reduce((a, h) => a + polygonArea(h), 0)) * mpp * mpp;
-    const per = polylineLength(m.points, true) * mpp;
-    const base = { surface: s, longueur: per };
-    const holes = m.holes.length ? ` (${m.holes.length} trou${m.holes.length > 1 ? 's' : ''} déduit${m.holes.length > 1 ? 's' : ''})` : '';
-    switch (dim) {
-      case 'surface':
-        return { ...tail(s, `${f(s)} m²${holes}`), ...base };
-      case 'volume':
-        if (!Number.isFinite(p.epaisseur)) return bad('Surface vers m³ : saisir l’épaisseur', base);
-        return { ...tail(s * p.epaisseur, `${f(s)} m² × ${f(p.epaisseur, 3)} m`), ...base };
-      case 'longueur':
-        return bad('Article en ml mesuré avec l’outil Surface : utiliser E1 Périmètre ou E3 Longueur', base);
-      case 'nombre':
-        return bad('Article à l’unité mesuré avec l’outil Surface : utiliser E4 Comptage', base);
-      case 'forfait':
-        return bad('Article au forfait (ens) : saisir une quantité manuelle', base);
-      default:
-        return { ...tail(s, `${f(s)} m²`), ...base };
+  // 2. Extensions du mode choisi
+  const need = MODE_PARAMS[m.tool][mode];
+  let q = g;
+  const legacyE4 = m.tool === 'E4' && mode !== 'nombre' && Number.isFinite(p.parUnite) && need.some((k) => !Number.isFinite(p[k]));
+  if (legacyE4) {
+    q = g * p.parUnite;
+    formula += ` × ${fx3(p.parUnite)} ${mu}/u`;
+  } else {
+    const missing = need.filter((k) => !Number.isFinite(p[k]));
+    if (missing.length)
+      return fail('incomplet', `Mode ${MODE_LABELS[mode]} : saisir ${missing.map((k) => PARAM_LABELS[k].toLowerCase()).join(', ')}`);
+    for (const k of need) {
+      q *= p[k];
+      formula += ` × ${fx3(p[k])} m`;
     }
   }
 
-  // E1 périmètre (fermé) ou E3 longueur (ouverte)
-  const closed = m.tool === 'E1';
-  const l = polylineLength(m.points, closed) * mpp;
-  const base = { longueur: l };
-  const lbl = closed ? 'périmètre' : 'longueur';
-  switch (dim) {
-    case 'longueur':
-      return { ...tail(l, `${f(l)} m`), ...base };
-    case 'surface':
-      if (!Number.isFinite(p.hauteur)) return bad(`Article en m² mesuré en ${lbl} : saisir la hauteur (ou utiliser E2 Surface)`, base);
-      return { ...tail(l * p.hauteur, `${f(l)} m × ${f(p.hauteur, 3)} m`), ...base };
-    case 'volume':
-      if (!Number.isFinite(p.hauteur) || !Number.isFinite(p.epaisseur))
-        return bad(`Article en m³ mesuré en ${lbl} : saisir hauteur et épaisseur`, base);
-      return { ...tail(l * p.hauteur * p.epaisseur, `${f(l)} m × ${f(p.hauteur, 3)} m × ${f(p.epaisseur, 3)} m`), ...base };
-    case 'nombre':
-      return bad(`Article à l’unité mesuré avec l’outil ${closed ? 'Périmètre' : 'Longueur'} : utiliser E4 Comptage`, base);
-    case 'forfait':
-      return bad('Article au forfait (ens) : saisir une quantité manuelle', base);
-    default:
-      return { ...tail(l, `${f(l)} m`), ...base };
+  // 3. Coefficient et chute
+  const k = p.coef * (1 + p.chute / 100);
+  if (p.coef !== 1) formula += ` × ${fx3(p.coef)}`;
+  if (p.chute) formula += ` × (1 + ${f(p.chute, 1)} %)`;
+  q *= k;
+  geo.base = q;
+
+  // 4. Confrontation à l'unité de l'article
+  const done = (value: number, fx: string): MeasureResult => ({ value, status: 'ok', mode, formula: `${fx} = ${f(value)} ${u || mu}`, ...geo });
+  if (isMassUnit(unit)) {
+    if (!Number.isFinite(p.ratio)) return fail('incomplet', `Article en ${u} : saisir le ratio d’armatures (${ratioUnit(mode)})`);
+    const t = normalizeUnit(unit) === 't';
+    return done((q * p.ratio) / (t ? 1000 : 1), `${formula} → ${f(q)} ${mu} × ${fx3(p.ratio)} ${ratioUnit(mode)}${t ? ' / 1 000' : ''}`);
   }
+  const target = MODE_OF_DIM[dim];
+  if (target === mode || dim === 'autre') return done(q, formula);
+  if (dim === 'forfait') return fail('incoherent', 'Article au forfait (ens) : saisir une quantité manuelle plutôt qu’une mesure');
+  return fail('incoherent', `Mesure en ${mu} (mode ${MODE_LABELS[mode]}) rattachée à un article en ${u} : changer le mode de mesure ou l’article`);
 }
 
 export interface ArticleTotals {
@@ -158,6 +176,7 @@ export interface ArticleTotals {
   qty: number;
   amount: number;
   count: number;
+  /** Mesures non retenues (unité incohérente, extension manquante ou page sans échelle) */
   incoherent: number;
 }
 

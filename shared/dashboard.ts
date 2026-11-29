@@ -72,7 +72,7 @@ export function buildDashboard(d: { lots: Lot[]; lines: DpgfLine[]; measures: Me
   for (const m of d.measures) {
     if (m.tool !== 'E2' || !m.surfaceTags?.length) continue;
     const page = pages.get(m.pageId);
-    const r = computeMeasure(m, { unit: 'm2', defaults: {} }, page);
+    const r = computeMeasure({ ...m, mode: 'surface' }, { unit: 'm2', defaults: {} }, page);
     const s = r.surface ?? 0;
     if (!s) continue;
     const level = page?.level || page?.name || '—';

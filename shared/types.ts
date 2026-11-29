@@ -85,16 +85,26 @@ export interface Lot {
  *  groupe = article « parent » sans unité qui porte des sous-lignes. */
 export type DpgfLineKind = 'titre' | 'groupe' | 'article';
 
+/** Mode de mesure choisi par l'utilisateur (indépendant de l'unité de l'article DPGF) */
+export type MeasureMode = 'longueur' | 'surface' | 'volume' | 'nombre';
+export const MODE_LABELS: Record<MeasureMode, string> = { longueur: 'Longueur', surface: 'Surface', volume: 'Volume', nombre: 'Nombre' };
+export const MODE_UNITS: Record<MeasureMode, string> = { longueur: 'ml', surface: 'm²', volume: 'm³', nombre: 'u' };
+
 export interface MeasureParams {
-  /** Hauteur en m (extension surface / volume pour E1, E3) */
+  /** Hauteur en m (extension surface / volume : E1, E3, E4) */
   hauteur?: number;
-  /** Épaisseur en m (extension volume) */
+  /** Épaisseur en m (extension volume : E1, E2, E3, E4) */
   epaisseur?: number;
+  /** Longueur par objet en m (extensions E4) */
+  longueur?: number;
+  /** Ratio d'armatures en kg par unité mesurée (kg/m³, kg/m², kg/ml ou kg/u),
+   *  appliqué lorsque l'article DPGF est en kg ou en t */
+  ratio?: number;
   /** Coefficient multiplicateur */
   coef?: number;
   /** Pourcentage de chute / perte */
   chute?: number;
-  /** E4 : quantité unitaire par objet (m, m² ou m³ selon l'unité de l'article) */
+  /** Ancien paramètre E4 (quantité par objet), conservé pour les projets existants */
   parUnite?: number;
 }
 
@@ -140,6 +150,11 @@ export interface Measure {
   layerId: string;
   articleId: string;
   tool: ToolId;
+  /** Mode de mesure (extension) ; absent sur les mesures créées avant son introduction */
+  mode?: MeasureMode;
+  /** Objet de bibliothèque utilisé pour créer la mesure (traçabilité) */
+  objectId?: string;
+  objectName?: string;
   /** Sommets (E1/E2/E3) ou positions des objets (E4) */
   points: Pt[];
   /** Trous / trémies à déduire (E2 uniquement) */
@@ -150,6 +165,18 @@ export interface Measure {
   surfaceTags?: SurfaceTag[];
   room?: string;
   createdAt: string;
+}
+
+/** Objet de bibliothèque (mur, poteau, poutre…) : outil, mode et extensions
+ *  pré-réglés, créé et enregistré par l'utilisateur, commun à tous les projets. */
+export interface LibraryObject {
+  id: string;
+  name: string;
+  category: string;
+  tool: ToolId;
+  mode: MeasureMode;
+  params: MeasureParams;
+  notes?: string;
 }
 
 export interface Layer {

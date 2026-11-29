@@ -1,7 +1,6 @@
 // Espace de travail : menu principal, barre d'outils, panneaux et zone plan.
 
 import { useEffect, useRef, useState } from 'react';
-import { recommendedTool } from '../../shared/quantities';
 import { COLOR_MODE_LABELS, TOOL_LABELS, type ColorMode, type ToolId } from '../../shared/types';
 import { displayUnit } from '../../shared/units';
 import { detectScaleRatio, loadDocument, metersPerPointForRatio, pageText } from '../pdf';
@@ -13,6 +12,8 @@ import { PlanView } from './PlanView';
 import { LayersPanel, PagesPanel } from './SidePanels';
 import { Icon, type IconName } from './Icons';
 import { localStorageSafe } from '../store';
+import { ExtensionBar } from './ExtensionBar';
+import { DetachedPanel, PanelModeButtons, panelMenuItems } from './Windows';
 
 interface MenuItem {
   label: string;
@@ -121,13 +122,12 @@ export function Workspace({ onHome }: { onHome: () => void }) {
 
   const dlg = (type: string, payload?: unknown) => () => s.setUi({ dialog: { type, payload } });
 
-  // Largeur du panneau DPGF : réglable à la souris, mémorisée, repliable
+  // Largeur du panneau DPGF : réglable à la souris et mémorisée
   const [rightW, setRightW] = useState(() => Number(localStorageSafe.get('metreplan:largeur-dpgf')) || 420);
-  const [rightOpen, setRightOpenState] = useState(() => localStorageSafe.get('metreplan:dpgf-replie') !== '1');
-  const setRightOpen = (v: boolean) => {
-    setRightOpenState(v);
-    localStorageSafe.set('metreplan:dpgf-replie', v ? '0' : '1');
-  };
+  const dpgfMode = s.panels.dpgf;
+  const plansMode = s.panels.plans;
+  const rightOpen = dpgfMode === 'fige';
+  const toggle = (id: 'dpgf' | 'plans') => s.setPanel(id, s.panels[id] === 'masque' ? 'fige' : 'masque');
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const x0 = e.clientX;
@@ -149,6 +149,28 @@ export function Workspace({ onHome }: { onHome: () => void }) {
   };
 
   const firstLot = data.lots[0];
+
+  const dpgfHead = (
+    <div className="panel-head">
+      <span className="head-ico">
+        <Icon.tableur size={15} /> DPGF — {data.lots.length} lot(s)
+      </span>
+      <span className="row">
+        <button className="mini" onClick={dlg('import-dpgf')} title="Importer une DPGF Excel">
+          Importer
+        </button>
+        <PanelModeButtons id="dpgf" title="DPGF" />
+      </span>
+    </div>
+  );
+  const plansHead = (
+    <div className="panel-head">
+      <span className="head-ico">
+        <Icon.plan size={15} /> Plans et calques
+      </span>
+      <PanelModeButtons id="plans" title="Plans et calques" />
+    </div>
+  );
 
   return (
     <div className="app">
@@ -194,6 +216,10 @@ export function Workspace({ onHome }: { onHome: () => void }) {
               ...(Object.keys(COLOR_MODE_LABELS) as ColorMode[]).map((k) => ({ label: `Couleur ${COLOR_MODE_LABELS[k]}`, checked: (data.settings.colorMode ?? 'article') === k, action: () => s.setSettings({ colorMode: k }) })),
               { sep: true, label: '' },
               { label: 'Couleur de fond…', action: dlg('parametres') },
+              { sep: true, label: '' },
+              ...panelMenuItems('dpgf', 'Fenêtre DPGF', s.panels.dpgf),
+              { sep: true, label: '' },
+              ...panelMenuItems('plans', 'Fenêtre plans et calques', s.panels.plans),
             ]}
           />
           <Menu
@@ -209,6 +235,8 @@ export function Workspace({ onHome }: { onHome: () => void }) {
               { label: 'Détecter l’échelle (cartouche)', disabled: !page, action: detectScale },
               { sep: true, label: '' },
               { label: 'Accrochage aux extrémités', icon: 'accroche', shortcut: 'S', checked: s.snap, action: () => s.setUi({ snap: !s.snap }) },
+              { sep: true, label: '' },
+              { label: 'Bibliothèque d’objets…', icon: 'bibliotheque', action: dlg('bibliotheque') },
             ]}
           />
           <Menu
@@ -265,12 +293,7 @@ export function Workspace({ onHome }: { onHome: () => void }) {
         </div>
         <div className="tb-group">
           {(['E1', 'E2', 'E3', 'E4'] as ToolId[]).map((t, i) => (
-            <button
-              key={t}
-              className={`tb tool${s.tool === t ? ' on' : ''}${activeLine && recommendedTool(activeLine.unit) === t ? ' reco' : ''}`}
-              onClick={() => setTool(t)}
-              title={`${t} ${TOOL_LABELS[t]} (${i + 1})${activeLine && recommendedTool(activeLine.unit) === t ? ' — outil conseillé pour l’article actif' : ''}`}
-            >
+            <button key={t} className={`tb tool${s.tool === t ? ' on' : ''}`} onClick={() => setTool(t)} title={`${t} ${TOOL_LABELS[t]} (${i + 1}) — mode de mesure et extensions au choix`}>
               {Icon[TOOL_ICONS[t]]({})}
               <b>{t}</b> <span>{TOOL_LABELS[t]}</span>
             </button>
@@ -311,41 +334,52 @@ export function Workspace({ onHome }: { onHome: () => void }) {
         <button className={`tb coh${errors ? ' bad' : ''}`} onClick={dlg('coherence')} title="Analyse de cohérence">
           {errors ? <Icon.alerte /> : <Icon.coherence />} <span>{errors ? `${errors} erreur(s)` : 'Cohérence'} · {issues.length}</span>
         </button>
-        <button className={`tb${rightOpen ? ' on' : ''}`} onClick={() => setRightOpen(!rightOpen)} title={rightOpen ? 'Replier le panneau DPGF' : 'Afficher le panneau DPGF'}>
+        <button className={`tb${plansMode !== 'masque' ? ' on' : ''}`} onClick={() => toggle('plans')} title={plansMode === 'masque' ? 'Afficher la fenêtre plans et calques' : 'Masquer la fenêtre plans et calques'}>
+          <Icon.panneauGauche />
+        </button>
+        <button className={`tb${dpgfMode !== 'masque' ? ' on' : ''}`} onClick={() => toggle('dpgf')} title={dpgfMode === 'masque' ? 'Afficher la fenêtre DPGF' : 'Masquer la fenêtre DPGF'}>
           <Icon.panneauDroit />
         </button>
       </div>
+      <ExtensionBar />
 
-      <main className="main" style={{ gridTemplateColumns: `var(--left-w) 1fr ${rightOpen ? `${rightW}px` : '0px'}` }}>
-        <aside className="left">
-          <PagesPanel />
-          <LayersPanel />
-        </aside>
+      <main className="main" style={{ gridTemplateColumns: `${plansMode === 'fige' ? 'var(--left-w)' : '0px'} 1fr ${rightOpen ? `${rightW}px` : '0px'}` }}>
+        <aside className={`left${plansMode === 'fige' ? '' : ' closed'}`}>{plansMode === 'fige' && <LeftContent head={plansHead} />}</aside>
         <section className="center">
           <PlanView />
         </section>
         <aside className={`right${rightOpen ? '' : ' closed'}`}>
-          {rightOpen && <div className="resizer" onMouseDown={startResize} title="Glisser pour élargir ou réduire le panneau DPGF" />}
-          <div className="panel-head">
-            <span className="head-ico">
-              <Icon.tableur size={15} /> DPGF — {data.lots.length} lot(s)
-            </span>
-            <span className="row">
-              <button className="mini" onClick={dlg('import-dpgf')} title="Importer une DPGF Excel">
-                Importer
-              </button>
-              <button className="icon" onClick={() => setRightOpen(false)} title="Replier le panneau DPGF">
-                <Icon.fermer size={14} />
-              </button>
-            </span>
-          </div>
-          <DpgfPanel />
-          <MeasureInspector />
+          {rightOpen && (
+            <>
+              <div className="resizer" onMouseDown={startResize} title="Glisser pour élargir ou réduire le panneau DPGF" />
+              {dpgfHead}
+              <DpgfPanel />
+              <MeasureInspector />
+            </>
+          )}
         </aside>
       </main>
+      <DetachedPanel id="plans" title="Plans et calques" head={plansHead} className="left" defaultGeom={{ x: 12, y: 130, w: 280, h: 560 }}>
+        <PagesPanel />
+        <LayersPanel />
+      </DetachedPanel>
+      <DetachedPanel id="dpgf" title="DPGF" head={dpgfHead} className="right" defaultGeom={{ x: window.innerWidth - 560, y: 130, w: 540, h: Math.max(400, window.innerHeight - 170) }}>
+        <DpgfPanel />
+        <MeasureInspector />
+      </DetachedPanel>
       <Dialogs />
       <Toasts />
     </div>
+  );
+}
+
+function LeftContent({ head }: { head: React.ReactNode }) {
+  return (
+    <>
+      {head}
+      <PagesPanel />
+      <LayersPanel />
+    </>
   );
 }
 

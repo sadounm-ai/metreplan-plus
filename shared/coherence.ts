@@ -12,6 +12,7 @@ export type IssueKind =
   | 'dpgf-absent-cctp'
   | 'dpgf-sans-mesure'
   | 'unite-incoherente'
+  | 'mesure-incomplete'
   | 'ecart-quantite'
   | 'page-non-calibree'
   | 'article-sans-unite';
@@ -35,6 +36,7 @@ export const ISSUE_LABELS: Record<IssueKind, string> = {
   'dpgf-absent-cctp': 'Articles de DPGF non décrits au CCTP',
   'dpgf-sans-mesure': 'Articles de DPGF sans aucune mesure',
   'unite-incoherente': 'Mesures à l’unité incohérente',
+  'mesure-incomplete': 'Mesures aux extensions incomplètes (hauteur, épaisseur, ratio…)',
   'ecart-quantite': 'Écarts métré / quantité DPGF',
   'page-non-calibree': 'Pages mesurées sans échelle',
   'article-sans-unite': 'Articles de DPGF sans unité',
@@ -150,15 +152,16 @@ export function analyseCoherence(s: CoherenceInput): Issue[] {
     if (!mine.length && !l.manualQty && !forfait) {
       issues.push({ kind: 'dpgf-sans-mesure', severity: 'info', message: `${l.code || '—'} « ${l.designation} » (${displayUnit(l.unit)})`, lineId: l.id });
     }
-    const bad = mine.filter((m) => computeMeasure(m, l, pagesById.get(m.pageId)).status === 'incoherent');
-    if (bad.length) {
-      const msg = computeMeasure(bad[0], l, pagesById.get(bad[0].pageId)).message;
+    const results = mine.map((m) => ({ m, r: computeMeasure(m, l, pagesById.get(m.pageId)) }));
+    for (const [status, kind] of [['incoherent', 'unite-incoherente'], ['incomplet', 'mesure-incomplete']] as const) {
+      const bad = results.filter((x) => x.r.status === status);
+      if (!bad.length) continue;
       issues.push({
-        kind: 'unite-incoherente',
+        kind,
         severity: 'erreur',
-        message: `${l.code} « ${l.designation} » : ${bad.length} mesure${bad.length > 1 ? 's' : ''} — ${msg}`,
+        message: `${l.code} « ${l.designation} » : ${bad.length} mesure${bad.length > 1 ? 's' : ''} — ${bad[0].r.message}`,
         lineId: l.id,
-        measureIds: bad.map((m) => m.id),
+        measureIds: bad.map((x) => x.m.id),
       });
     }
     if (l.dpgfQty != null && l.dpgfQty > 0 && (mine.length || l.manualQty)) {

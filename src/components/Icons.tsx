@@ -235,6 +235,52 @@ export const Icon = {
       <path d="M7.8 7.8a2.3 2.3 0 114 1.6c-.9.6-1.8 1.1-1.8 2.3M10 14.2v.2" />
     </Svg>
   ),
+  /** Figer une fenêtre dans l'interface */
+  epingle: (p: P) => (
+    <Svg {...p}>
+      <path d="M7.5 3h5M8.5 3v5l-3 3h9l-3-3V3M10 11v6" />
+    </Svg>
+  ),
+  /** Libérer une fenêtre (flottante) */
+  flottant: (p: P) => (
+    <Svg {...p}>
+      <rect x={2.5} y={6.5} width={10} height={9} rx={1.2} />
+      <path d="M6.5 6.5V4.2c0-.4.3-.7.7-.7h9.1c.4 0 .7.3.7.7v7.6c0 .4-.3.7-.7.7h-3.8" />
+    </Svg>
+  ),
+  /** Fenêtre séparée (autre écran) */
+  fenetreExterne: (p: P) => (
+    <Svg {...p}>
+      <path d="M9 4H4.2c-.4 0-.7.3-.7.7v11.1c0 .4.3.7.7.7h11.1c.4 0 .7-.3.7-.7V11" />
+      <path d="M12 3.5h4.5V8M16.5 3.5L9.5 10.5" />
+    </Svg>
+  ),
+  /** Panneau gauche (plans et calques) */
+  panneauGauche: (p: P) => (
+    <Svg {...p}>
+      <rect x={2.5} y={3.5} width={15} height={13} rx={1.5} />
+      <path d="M7.5 3.5v13" />
+    </Svg>
+  ),
+  /** Bibliothèque d'objets */
+  bibliotheque: (p: P) => (
+    <Svg {...p}>
+      <path d="M3.5 3.5h3v13h-3zM7.5 3.5h3v13h-3z" />
+      <path d="M11.6 4.6l2.8-.8 3.2 11.7-2.8.8z" />
+    </Svg>
+  ),
+  enregistrer: (p: P) => (
+    <Svg {...p}>
+      <path d="M4 3.5h9.5l2.5 2.5v10.5H4z" />
+      <path d="M7 3.5v4h6v-4M7 16.5v-5h6v5" />
+    </Svg>
+  ),
+  dupliquer: (p: P) => (
+    <Svg {...p}>
+      <rect x={6.5} y={6.5} width={10} height={10} rx={1.2} />
+      <path d="M13.5 6.5V4.2c0-.4-.3-.7-.7-.7H4.2c-.4 0-.7.3-.7.7v8.6c0 .4.3.7.7.7h2.3" />
+    </Svg>
+  ),
 };
 
 export type IconName = keyof typeof Icon;

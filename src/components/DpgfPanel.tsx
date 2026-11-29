@@ -2,7 +2,7 @@
 // sous-totaux par chapitre et par lot, total HT / TVA / TTC.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { articleTotals, recommendedTool, round, type ArticleTotals } from '../../shared/quantities';
+import { articleTotals, round, type ArticleTotals } from '../../shared/quantities';
 import type { DpgfLine } from '../../shared/types';
 import { displayUnit } from '../../shared/units';
 import { fmt, money, parseNum } from '../format';
@@ -56,7 +56,9 @@ export function DpgfPanel() {
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setWide(el.clientWidth >= 500));
+    // La fenêtre DPGF peut être détachée dans une autre fenêtre du navigateur
+    const RO = (el.ownerDocument.defaultView as (Window & typeof globalThis) | null)?.ResizeObserver ?? ResizeObserver;
+    const ro = new RO(() => setWide(el.clientWidth >= 500));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -166,23 +168,11 @@ export function DpgfPanel() {
                               {l.designation}
                             </span>
                             {t.incoherent > 0 && (
-                              <span className="badge err" title="Mesure(s) à l’unité incohérente">
+                              <span className="badge err" title="Mesure(s) non retenue(s) : unité incohérente, extension manquante ou page sans échelle">
                                 ⚠ {t.incoherent}
                               </span>
                             )}
                             {t.count > 0 && <span className="badge">{t.count}</span>}
-                            {recommendedTool(l.unit) && (
-                              <button
-                                className="mini"
-                                title={`Métrer avec ${recommendedTool(l.unit)}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  selectArticle(l.id, { pickTool: true });
-                                }}
-                              >
-                                {recommendedTool(l.unit)}
-                              </button>
-                            )}
                           </div>
                         </td>
                         <td className="c-u">{displayUnit(l.unit)}</td>

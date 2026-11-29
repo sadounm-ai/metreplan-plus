@@ -6,7 +6,7 @@ import type { PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import { centroid, dist, distToPolyline, orthoSnap, pointInPolygon, polygonArea, polylineLength } from '../../shared/geometry';
 import { buildLegend, measureColor, symbolPath } from '../../shared/display';
 import { computeMeasure } from '../../shared/quantities';
-import { COLOR_MODE_LABELS, TOOL_LABELS, type Measure, type Pt, type SymbolId } from '../../shared/types';
+import { COLOR_MODE_LABELS, MODE_LABELS, MODE_UNITS, TOOL_LABELS, type Measure, type Pt, type SymbolId } from '../../shared/types';
 import { displayUnit } from '../../shared/units';
 import { loadDocument, vectorSnapIndex, type SnapIndex } from '../pdf';
 import { useApp } from '../store';
@@ -53,6 +53,7 @@ export function PlanView() {
   const showQuantities = useApp((s) => s.showQuantities);
   const showLegend = useApp((s) => s.showLegend);
   const holeMode = useApp((s) => s.holeMode);
+  const drawModes = useApp((s) => s.drawModes);
   const fitRequest = useApp((s) => s.fitRequest);
   const zoomRequest = useApp((s) => s.zoomRequest);
   const { setUi, addMeasure, updateMeasure, toast, selectArticle, commit } = useApp.getState();
@@ -247,7 +248,7 @@ export function PlanView() {
         return;
       }
       if (!s.activeArticleId) return;
-      const id = addMeasure({ pageId: page.id, articleId: s.activeArticleId, tool: t, points: pts, holes: [], params: {}, label: '' });
+      const id = addMeasure({ pageId: page.id, articleId: s.activeArticleId, tool: t, points: pts, holes: [], label: '', ...s.newMeasureFields(t) });
       setDraft([]);
       if (id) setUi({ selectedMeasureId: id });
       if (!page.scale) toast('Page non calibrée : la quantité sera calculée après définition de l’échelle', 'erreur');
@@ -364,10 +365,10 @@ export function PlanView() {
     }
     if (tool === 'E4') {
       const existing = countId ? data.measures.find((m) => m.id === countId) : null;
-      if (existing && existing.articleId === activeArticleId) {
+      if (existing && existing.articleId === activeArticleId && existing.mode === useApp.getState().drawModes.E4) {
         updateMeasure(existing.id, { points: [...existing.points, p] });
       } else {
-        const id = addMeasure({ pageId: page.id, articleId: activeArticleId!, tool: 'E4', points: [p], holes: [], params: {}, label: '' });
+        const id = addMeasure({ pageId: page.id, articleId: activeArticleId!, tool: 'E4', points: [p], holes: [], label: '', ...useApp.getState().newMeasureFields('E4') });
         setCountId(id);
         setUi({ selectedMeasureId: id });
       }
@@ -531,7 +532,7 @@ export function PlanView() {
         {showQuantities && c && (
           <text x={c[0]} y={c[1]} fontSize={11 / z} textAnchor="middle" className="m-label" fill={bad ? '#c92a2a' : '#1a1d23'}>
             {bad ? '⚠ ' : ''}
-            {r.status === 'ok' ? `${fmt(r.value)} ${displayUnit(l?.unit)}` : r.status === 'non-calibre' ? 'échelle ?' : 'unité ?'}
+            {r.status === 'ok' ? `${fmt(r.value)} ${displayUnit(l?.unit)}` : r.status === 'non-calibre' ? 'échelle ?' : r.status === 'incomplet' ? 'extension ?' : 'unité ?'}
           </text>
         )}
         {showQuantities && m.tool === 'E4' && m.points[0] && (
@@ -592,7 +593,7 @@ export function PlanView() {
             : holeMode
               ? 'Trou / trémie : tracez le contour à déduire — Entrée ou double-clic pour terminer'
               : activeLine
-                ? `${tool} ${TOOL_LABELS[tool as 'E1']} → ${activeLine.code} ${activeLine.designation} (${displayUnit(activeLine.unit)})` +
+                ? `${tool} ${TOOL_LABELS[tool as 'E1']} · mode ${MODE_LABELS[drawModes[tool as 'E1']]} (${MODE_UNITS[drawModes[tool as 'E1']]}) → ${activeLine.code} ${activeLine.designation} (${displayUnit(activeLine.unit)})` +
                   (tool === 'E4' ? ' — un clic par objet, Entrée pour terminer la série' : ' — double-clic ou Entrée pour terminer, Retour arrière pour annuler un point, Maj pour l’orthogonal')
                 : 'Sélectionnez un article dans la DPGF (panneau de droite)'}
           {liveQty && <strong> — {liveQty}</strong>}
